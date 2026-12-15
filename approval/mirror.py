@@ -25,7 +25,7 @@ def _present(present, request):
 
 def _run_mirror(session_key, entry, registered, request):
     from hermes_cli.approval_transport import invoke_approval_transport
-    from approval.gate import resolve_gateway_approval
+    from approval.gate import ANSWERED_BY_TRANSPORT, resolve_gateway_approval
 
     try:
         # invoke_approval_transport starts another worker: bind that hop too, including the
@@ -39,7 +39,8 @@ def _run_mirror(session_key, entry, registered, request):
         if result.failure is not None:
             logger.debug("Mirrored approval transport did not answer (%s)", result.failure)
         elif result.choice in request.allowed_choices:
-            resolve_gateway_approval(session_key, result.choice, request_id=request.request_id)
+            resolve_gateway_approval(session_key, result.choice, request_id=request.request_id,
+                                     answered_by=ANSWERED_BY_TRANSPORT)
     except Exception:  # health: allow BLE001 -- plugin exceptions may contain secrets; never log their tracebacks
         # Plugin exceptions may contain secrets; failures never answer for the human.
         logger.debug("Mirrored approval transport failed")
@@ -50,13 +51,21 @@ def _run_mirror(session_key, entry, registered, request):
 _MIRROR_SOURCES = frozenset({"tui", "gui", "acp"})
 
 
+def _chat_session() -> bool:
+    """A messaging chat's own turn: its card buttons resolve only the request they were rendered for."""
+    return (_ctx._is_gateway_approval_context() and not _ctx._is_unattended_turn_approval_context()
+            and _ctx.gateway_approval_surface() != "cli")
+
+
 def _mirror_session() -> bool:
     try:
         from gateway.session_policy import active_policy
     except ImportError:  # install without the gateway package: no local session can be running
         return False
     policy = active_policy()
-    return policy is not None and policy.source in _MIRROR_SOURCES
+    if policy is not None:
+        return policy.source in _MIRROR_SOURCES
+    return _chat_session()
 
 
 def start_mirror(session_key, entry):

@@ -3,7 +3,8 @@
 ``approval.gateway_wait._await_gateway_decision`` calls ``entry.settle(reason)`` once the
 wait ends. Only the TUI registered such a hook, so on Telegram / Slack / WhatsApp a card whose
 timer ran out kept live buttons and the user never learned the command did NOT run. The turn
-runner registers the hook here right after the prompt was delivered.
+runner registers the hook here right after the prompt was delivered. When a mirrored approval
+transport answers first, the same card is marked answered.
 
 Best-effort by design: a failed notice is logged at debug — the approval already resolved as
 "no", and nothing here may block the agent thread.
@@ -32,9 +33,9 @@ def register_timeout_notice(
     (which also drops its buttons). The plain-text prompt passes ``None``: it has no buttons to
     drop and rewriting it would erase the record of what was asked. ``command`` is the
     already-redacted command shown to the user. The notice is skipped when the run is no longer
-    current (``ctx._run_still_current``).
+    current (``ctx._run_still_current``). A mirrored transport's answer marks the card answered.
     """
-    from approval.gate import register_gateway_settle
+    from approval.gate import ANSWERED_BY_TRANSPORT, observe_gateway_answer, register_gateway_settle
 
     request_id = approval_data.get("request_id")
     session_key = runner._ctx.session_key or ""
@@ -57,7 +58,20 @@ def register_timeout_notice(
             _post_timeout_notice(runner._ctx, command, card_message_id, timeout_s, flagged),
             "Approval timeout notice scheduling error")
 
+    def answered(reason: str, choice: Optional[str], answered_by: Optional[str]) -> None:
+        # A mirrored approval transport answered first: the card's buttons already resolve nothing
+        # (its request left the queue), so mark the card answered instead of leaving it looking live.
+        if reason != "resolved" or choice is None or answered_by != ANSWERED_BY_TRANSPORT:
+            return
+        still_current = getattr(runner._ctx, "_run_still_current", None)
+        if callable(still_current) and not still_current():
+            return
+        runner._schedule(
+            _post_transport_answer_notice(runner._ctx, command, card_message_id, choice),
+            "Approval transport answer notice scheduling error")
+
     register_gateway_settle(session_key, request_id, settle)
+    observe_gateway_answer(session_key, request_id, answered)
 
 
 async def _post_timeout_notice(
@@ -78,6 +92,34 @@ async def _post_timeout_notice(
         await adapter.send(ctx._status_chat_id, notice, metadata=metadata)
     except Exception:
         logger.debug("Approval timeout notice failed", exc_info=True)
+
+
+def _transport_answer_text(choice: str) -> str:
+    """The confirmation ``/approve`` or ``/deny`` would have posted for *choice*."""
+    if choice == "deny":
+        return t("gateway.deny.denied_singular")
+    return t(f"gateway.approve.{choice}_singular")
+
+
+async def _post_transport_answer_notice(ctx, command: str, card_message_id: Optional[str], choice: str) -> None:
+    from gateway.run import _interim_metadata
+
+    from gateway.bot_peer_notices import automatic_notices_allowed
+
+    adapter = ctx._status_adapter
+    if not automatic_notices_allowed(getattr(ctx, "source", None)):
+        return
+    notice = _transport_answer_text(choice)
+    try:
+        if not (card_message_id and await _edit_card(adapter, ctx._status_chat_id, card_message_id, notice, command)):
+            await adapter.send(ctx._status_chat_id, notice, metadata=_interim_metadata(ctx._status_thread_metadata))
+    except Exception:
+        logger.debug("Approval transport answer notice failed", exc_info=True)
+    # Typing was paused when the approval was sent; the /approve and /deny paths resume it too.
+    try:
+        adapter.resume_typing_for_chat(ctx._status_chat_id)
+    except Exception:
+        logger.debug("resume_typing_for_chat after a transport answer failed", exc_info=True)
 
 
 def _timed_out_card_body(adapter, chat_id: str, notice: str, command: str, reason: str = "") -> str:

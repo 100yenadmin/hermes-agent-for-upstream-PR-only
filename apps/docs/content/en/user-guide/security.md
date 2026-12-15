@@ -388,12 +388,13 @@ security:
     transport_mode: mirror
 ```
 
-In `mirror` mode the TUI/Desktop card or ACP prompt remains live while the
+In `mirror` mode the TUI/Desktop card, ACP prompt or chat app approval card
+(Telegram, Slack, Discord and the other messaging platforms) remains live while the
 selected transport presents the same command or code approval. The first valid answer
 wins; late answers are discarded. Transport errors, busy workers, and timeouts
 leave the built-in prompt live until it is answered or its usual timeout expires.
-Chat apps stay built-in only: their buttons answer the session's oldest pending
-request rather than the card's request ID, so mirroring could apply stale consent.
+A chat card's buttons answer only the request the card was drawn for. When the
+transport answers first, the card is marked answered and a later tap resolves nothing.
 Classic CLI sessions (including ones attached to the gateway) stay built-in only: their
 prompt blocks on terminal input that a remote answer cannot withdraw. Gateway/ask
 sessions without a notify callback also stay on the built-in path, without a transport

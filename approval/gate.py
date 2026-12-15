@@ -148,15 +148,22 @@ def unregister_gateway_notify(session_key: str) -> None:
             _gateway_queues.pop(session_key, None)
 
 
+# ``answered_by`` of an answer a mirrored plugin approval transport committed (``approval.mirror``).
+ANSWERED_BY_TRANSPORT = "transport"
+
+
 def resolve_gateway_approval(session_key: str, choice: str,
                              resolve_all: bool = False,
                              reason: Optional[str] = None,
-                             request_id: Optional[str] = None) -> int:
+                             request_id: Optional[str] = None,
+                             answered_by: Optional[str] = None) -> int:
     """Unblock waiting agent thread(s) from the gateway's /approve or /deny handler.
 
     *resolve_all* resolves every pending approval (``/approve all``); otherwise the oldest
     (FIFO) or the one matching *request_id*. *reason* is the ``/deny <reason>`` free text,
-    relayed to the agent in the BLOCKED message. Returns the number resolved.
+    relayed to the agent in the BLOCKED message. *answered_by* names a resolver other than the
+    session's own surfaces (``ANSWERED_BY_TRANSPORT``), for ``observe_gateway_answer``. Returns the
+    number resolved.
     """
     # Canonicalize where the answer is stored, not only in ``grant``: coalesced followers
     # (``choice == "once"`` covers only the leader) and the protected-write and elicitation
@@ -184,6 +191,7 @@ def resolve_gateway_approval(session_key: str, choice: str,
         # choice acked to the client here can never be popped-and-lost as a timeout (#112548).
         for entry in targets:
             entry.result = choice
+            entry.answered_by = answered_by
             if reason:
                 entry.reason = reason
             entry.event.set()
@@ -285,6 +293,17 @@ def observe_gateway_settle(session_key: str, request_id: str, observer) -> bool:
         if entry is None:
             return False
         entry.observers.append(observer)
+        return True
+
+
+def observe_gateway_answer(session_key: str, request_id: str, observer) -> bool:
+    """Observe a pending approval like ``observe_gateway_settle``, as ``observer(reason, choice, answered_by)``:
+    the choice committed (None when none was) and the ``answered_by`` its resolver passed."""
+    with _lock:
+        entry = _entry_for_request(session_key, request_id)
+        if entry is None:
+            return False
+        entry.observers.append(lambda reason: observer(reason, entry.result, entry.answered_by))
         return True
 
 

@@ -13,6 +13,8 @@ from hermes_cli.plugins import PluginContext, PluginManager, PluginManifest
 from hermes_constants import get_hermes_home, reset_hermes_home_override, set_hermes_home_override
 from approval import context as approval_context, gate as approval, gateway_wait as approval_gateway_wait
 from approval import mirror as approval_mirror, prompt as approval_prompt
+from gateway import run_turn_runner_approval_settle as settle_mod
+from gateway.session_context import set_session_vars
 from gateway.session_policy import LocalSessionPolicy, _ACTIVE_POLICY
 
 
@@ -53,7 +55,7 @@ def mirror(tmp_path, monkeypatch):
             "security:\n  approval:\n    transport: phone\n" + mode_line)
         config._LOAD_CONFIG_CACHE.clear()
 
-    def start(notify, data=None, guard=False, source="tui", gate=None, producer=None):
+    def start(notify, data=None, guard=False, source="tui", gate=None, producer=None, platform=None, cron=False):
         outcome = {}
 
         def run():
@@ -61,6 +63,8 @@ def mirror(tmp_path, monkeypatch):
                 _ACTIVE_POLICY.set(LocalSessionPolicy(
                     source=source, platform=source, cwd=str(home), model=None, toolsets=(),
                     config_json="{}", request_json="{}", terminal_json="{}") if source else None)
+                if platform:
+                    set_session_vars(platform=platform, cron_session="1" if cron else "")
                 approval_context.set_current_session_key(SESSION)
                 approval.register_gateway_notify(SESSION, notify)
                 if producer:
@@ -277,16 +281,18 @@ def _observe_mirror(monkeypatch):
     return considered, workers
 
 
-@pytest.mark.parametrize("source", [None, "cli", "telegram", "discord", "webhook", "api_server", "cron", "kanban"])
-def test_nonlocal_session_keeps_builtin_only(mirror, monkeypatch, source):
+@pytest.mark.parametrize("source, platform, cron", [
+    (None, None, False), ("cli", None, False), ("webhook", None, False), ("api_server", None, False),
+    ("cron", None, False), ("kanban", None, False), (None, "webhook", False), (None, "api_server", False),
+    (None, "msgraph_webhook", False), (None, "telegram", True), (None, "cli", False)])
+def test_nonlocal_session_keeps_builtin_only(mirror, monkeypatch, source, platform, cron):
     considered, workers = _observe_mirror(monkeypatch)
     requests, seen = [], []
     mirror.register(lambda req: requests.append(req) or req.respond("once"))
-    # A cannot be answered remotely, so it cannot leave a remotely-settled stale card
-    # whose session-oldest button would consume B.
     for command in ("request A", "request B"):
         considered.clear()
-        thread, outcome = mirror.start(seen.append, {**DATA, "command": command}, source=source)
+        thread, outcome = mirror.start(seen.append, {**DATA, "command": command}, source=source,
+                                       platform=platform, cron=cron)
         assert considered.wait(2)
         assert workers == []
         assert requests == []
@@ -374,3 +380,94 @@ def test_missing_scope_flags_offer_once_or_deny(mirror):
     assert requests[0].allowed_choices == ("once", "deny")
     assert approval.resolve_gateway_approval(SESSION, "deny", request_id=seen[0]["request_id"]) == 1
     assert _done(thread, outcome)["choice"] == "deny"
+
+
+class _ChatCard:
+    """A delivered chat card: the turn runner's settle hooks with a recording adapter."""
+
+    def __init__(self):
+        self.edits, self.sends, self.typing = [], [], []
+        card = self
+
+        class _Adapter:
+            def max_message_length_for_chat(self, chat_id):
+                return 4096
+
+            def message_len_fn_for_chat(self, chat_id):
+                return len
+
+            async def edit_message(self, chat_id, message_id, content):
+                card.edits.append((message_id, content))
+                return type("Sent", (), {"success": True})()
+
+            async def send(self, chat_id, content, metadata=None):
+                card.sends.append(content)
+
+            def resume_typing_for_chat(self, chat_id):
+                card.typing.append(chat_id)
+
+        self._ctx = type("Ctx", (), dict(session_key=SESSION, _status_adapter=_Adapter(), _status_chat_id="chat",
+                                         _status_thread_metadata=None, source=None))()
+
+    def _schedule(self, coro, label):
+        asyncio.run(coro)
+
+    def notify(self, data):
+        self.request_id = data["request_id"]
+        settle_mod.register_timeout_notice(self, data, command=data["command"], card_message_id="card-1")
+
+
+@pytest.mark.parametrize("platform", ["telegram", "slack", "discord"])
+def test_chat_session_mirrors_and_transport_answer_marks_card(mirror, platform):
+    requests, card = [], _ChatCard()
+    mirror.register(lambda req: requests.append(req) or req.respond("once"))
+    thread, outcome = mirror.start(card.notify, source=None, platform=platform)
+    assert _done(thread, outcome) == {"resolved": True, "choice": "once", "reason": None}
+    assert requests[0].request_id == card.request_id
+    assert card.edits == [("card-1", settle_mod._timed_out_card_body(
+        card._ctx._status_adapter, "chat", settle_mod._transport_answer_text("once"), DATA["command"]))]
+    assert card.typing == ["chat"]
+    # A tap on the answered card resolves nothing, whichever button.
+    for choice in ("deny", "once", "always"):
+        assert approval.resolve_gateway_approval_card(SESSION, choice, card.request_id) == 0
+
+
+def test_card_tap_after_transport_answer_resolves_nothing(mirror):
+    seen, observed = [], []
+
+    def notify(data):
+        seen.append(data)
+        approval.restrict_gateway_approval_card_to_deny(SESSION, data["request_id"], False)
+        approval.observe_gateway_answer(SESSION, data["request_id"], lambda *args: observed.append(args))
+
+    mirror.register(lambda req: req.respond("deny"))
+    thread, outcome = mirror.start(notify, source=None, platform="telegram")
+    assert _done(thread, outcome)["choice"] == "deny"
+    assert approval.resolve_gateway_approval_card(SESSION, "once", seen[0]["request_id"]) == 0
+    assert observed == [("resolved", "deny", approval.ANSWERED_BY_TRANSPORT)]
+    assert approval.list_gateway_approvals(SESSION) == []
+
+
+def test_transport_answer_after_card_tap_is_ignored(mirror):
+    presented, release = threading.Event(), threading.Event()
+    mirror.releases.append(release)
+    card = _ChatCard()
+
+    def present(request):
+        presented.set()
+        release.wait(3)
+        return request.respond("always")
+
+    mirror.register(present)
+    thread, outcome = mirror.start(card.notify, source=None, platform="telegram")
+    assert presented.wait(2)
+    approval.restrict_gateway_approval_card_to_deny(SESSION, card.request_id, False)
+    assert approval.resolve_gateway_approval_card(SESSION, "once", card.request_id) == 1
+    assert _done(thread, outcome)["choice"] == "once"
+    assert mirror.invocations[0]["is_interrupted"]()
+    release.set()
+    assert mirror.finished.wait(3)
+    assert approval.resolve_gateway_approval(SESSION, "always", request_id=card.request_id,
+                                             answered_by=approval.ANSWERED_BY_TRANSPORT) == 0
+    assert card.edits == [] and card.sends == []
+    assert approval.list_gateway_approvals(SESSION) == []

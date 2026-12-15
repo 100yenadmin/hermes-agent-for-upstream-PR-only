@@ -25,8 +25,8 @@ logger = logging.getLogger("approval.gate")
 
 class _ApprovalEntry:
     """One pending dangerous-command approval inside a gateway session."""
-    __slots__ = ("authority", "cancelled", "card_deny_only", "data", "event", "expired", "identity", "observers",
-                 "owner", "reason", "result", "settle", "surface")
+    __slots__ = ("answered_by", "authority", "cancelled", "card_deny_only", "data", "event", "expired", "identity",
+                 "observers", "owner", "reason", "result", "settle", "surface")
 
     def __init__(self, data: dict):
         self.owner = None
@@ -35,6 +35,7 @@ class _ApprovalEntry:
         self.identity = _identity_digest(data.get("command", ""))
         self.event = threading.Event()
         self.surface = "gateway"
+        self.answered_by = None
         self.data = dict(data)
         self.data.setdefault("request_id", uuid.uuid4().hex)
         # Born Deny-only: a card tap may only deny until a renderer proves its card shows the whole
