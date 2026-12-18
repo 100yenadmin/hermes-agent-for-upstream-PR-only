@@ -6,8 +6,8 @@ import logging
 import threading
 
 from agent.memory_provider import ctx_bound, spawn_context_thread
-from hermes_cli.approval_transport import _MAX_ACTIVE_TRANSPORT_WORKERS
 from approval import context as _ctx
+from hermes_cli.approval_transport import _MAX_ACTIVE_TRANSPORT_WORKERS
 
 logger = logging.getLogger("approval.gate")
 _mirror_worker_slots = threading.BoundedSemaphore(_MAX_ACTIVE_TRANSPORT_WORKERS)
@@ -24,8 +24,8 @@ def _present(present, request):
 
 
 def _run_mirror(session_key, entry, registered, request):
-    from hermes_cli.approval_transport import invoke_approval_transport
     from approval.gate import ANSWERED_BY_TRANSPORT, resolve_gateway_approval
+    from hermes_cli.approval_transport import invoke_approval_transport
 
     try:
         # invoke_approval_transport starts another worker: bind that hop too, including the
@@ -75,9 +75,9 @@ def start_mirror(session_key, entry):
     if not _mirror_session() or not entry.data.get("transport_eligible", False):
         return
     try:
-        from agent.redact import redact_sensitive_text
-        from hermes_cli.approval_transport import ApprovalRequest
+        from agent.redact import redact_approval_display
         from approval.prompt import get_plugin_manager
+        from hermes_cli.approval_transport import ApprovalRequest
 
         name, _ = _ctx._get_approval_transport_config()
         if name == "builtin":
@@ -88,8 +88,8 @@ def start_mirror(session_key, entry):
         data = entry.data
         key = data.get("pattern_key", "")
         request = ApprovalRequest.create(
-            command=redact_sensitive_text(data.get("command", ""), force=True),
-            description=redact_sensitive_text(data.get("description", ""), force=True),
+            command=redact_approval_display(data.get("command", ""), force=True),
+            description=redact_approval_display(data.get("description", ""), force=True),
             pattern_key=key, pattern_keys=tuple(data.get("pattern_keys", [key])),
             session_key=session_key, surface=entry.surface,
             allow_session=data.get("allow_session", False),

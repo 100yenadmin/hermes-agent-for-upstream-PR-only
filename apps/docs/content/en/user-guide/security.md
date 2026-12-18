@@ -377,7 +377,7 @@ This opt-in applies to **dangerous-command approvals**, not slash confirmations,
 
 ### Plugin approval transports
 
-A selected [plugin approval transport](features/plugins.md#approval-transports),
+A selected [plugin approval transport](./features/plugins.md#approval-transports),
 such as a phone push prompt, replaces the built-in prompt by default
 (`security.approval.transport_mode: replace`). To answer from either place:
 

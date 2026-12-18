@@ -6,16 +6,21 @@ import threading
 
 import pytest
 
-from hermes_cli import config
-import hermes_cli.approval_transport as transport
 from agent.memory_provider import spawn_context_thread
-from hermes_cli.plugins import PluginContext, PluginManager, PluginManifest
-from hermes_constants import get_hermes_home, reset_hermes_home_override, set_hermes_home_override
-from approval import context as approval_context, gate as approval, gateway_wait as approval_gateway_wait
-from approval import mirror as approval_mirror, prompt as approval_prompt
+from approval import (
+    context as approval_context,
+    gate as approval,
+    gateway_wait as approval_gateway_wait,
+    mirror as approval_mirror,
+    prompt as approval_prompt,
+)
 from gateway import run_turn_runner_approval_settle as settle_mod
 from gateway.session_context import set_session_vars
 from gateway.session_policy import LocalSessionPolicy, _ACTIVE_POLICY
+from hermes_cli import config
+import hermes_cli.approval_transport as transport
+from hermes_cli.plugins import PluginContext, PluginManager, PluginManifest
+from hermes_constants import get_hermes_home, reset_hermes_home_override, set_hermes_home_override
 
 
 SESSION = "mirror-fixture"
