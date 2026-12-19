@@ -318,9 +318,9 @@ Return the result of
 IDs/digests are rejected. A plugin cannot return a scope that the host did not
 offer (for example, `always` on a once-only request).
 With `security.approval.transport_mode: mirror`, `present()` may run while a
-TUI/Desktop or ACP command/code prompt is live; late answers are discarded.
+TUI/Desktop, ACP or chat app command/code prompt is live; late answers are discarded.
 Mirrored callbacks have separate bounded capacity so they cannot exhaust
-replace-mode workers. Other approval types and chat apps are not mirrored.
+replace-mode workers. Other approval types and classic CLI sessions are not mirrored.
 
 Registration alone does nothing. Enabling the plugin and explicitly selecting
 its transport are separate consent steps:
@@ -510,7 +510,10 @@ catalog cannot be downloaded (offline, or slower than its 60-second download
 budget) and the catalog shipped with your Hermes is older than the install, the
 update is reported as unknown and nothing changes. New Python dependencies
 are never installed unattended either: that update waits for
-`hermes plugins update <name>` in a terminal. While `hermes update` has
+`hermes plugins update <name>` in a terminal. The same goes for an update that
+turns on a plugin you have not enabled (its new version declares
+`kind: model-provider`, which loads without a `plugins.enabled` entry): in a
+terminal the update asks first, and unattended it is not applied. While `hermes update` has
 replaced the code under a running gateway, the gateway waits for its restart
 before applying plugin updates. It runs on the gateway's housekeeping thread, so it
 never delays starting a session, and an offline check costs one warning.
@@ -1023,15 +1026,16 @@ context:
 
 ### Enabled vs. disabled vs. neither
 
-Plugins occupy one of three states:
+The CLI reports these states:
 
 | State | Meaning | In `plugins.enabled`? | In `plugins.disabled`? |
 |---|---|---|---|
 | `enabled` | Loaded on next session | Yes | No |
+| `invalid manifest` | Enabled, but `plugin.yaml` cannot be parsed. `list --enabled` keeps this row; `--plain` and `--json` send the reason to stderr. | Yes | No |
 | `disabled` | Explicitly off — won't load even if also in `enabled` | (irrelevant) | Yes |
 | `not enabled` | Discovered but never opted in | No | No |
 
-The default for a newly-installed or bundled plugin is `not enabled`. `hermes plugins list` shows all three distinct states so you can tell what's been explicitly turned off vs. what's just waiting to be enabled.
+The default for a newly-installed or bundled plugin is `not enabled`. `hermes plugins list` shows these states so you can tell what's been explicitly turned off vs. what's just waiting to be enabled.
 
 In a running session, `/plugins` shows which plugins are currently loaded.
 
