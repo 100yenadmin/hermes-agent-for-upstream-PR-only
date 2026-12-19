@@ -40,7 +40,7 @@ def _run_mirror(session_key, entry, registered, request):
             logger.debug("Mirrored approval transport did not answer (%s)", result.failure)
         elif result.choice in request.allowed_choices:
             resolve_gateway_approval(session_key, result.choice, request_id=request.request_id,
-                                     answered_by=ANSWERED_BY_TRANSPORT)
+                                     answered_by=ANSWERED_BY_TRANSPORT, answered_via=registered.name)
     except Exception:  # health: allow BLE001 -- plugin exceptions may contain secrets; never log their tracebacks
         # Plugin exceptions may contain secrets; failures never answer for the human.
         logger.debug("Mirrored approval transport failed")

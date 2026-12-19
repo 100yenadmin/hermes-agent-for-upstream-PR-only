@@ -25,7 +25,7 @@ logger = logging.getLogger("approval.gate")
 
 class _ApprovalEntry:
     """One pending dangerous-command approval inside a gateway session."""
-    __slots__ = ("answered_by", "authority", "cancelled", "card_deny_only", "data", "event", "expired", "identity",
+    __slots__ = ("answered_by", "answered_via", "authority", "cancelled", "card_deny_only", "data", "event", "expired", "identity",
                  "observers", "owner", "reason", "result", "settle", "surface", "text_deny_only")
 
     def __init__(self, data: dict):
@@ -36,6 +36,8 @@ class _ApprovalEntry:
         self.event = threading.Event()
         self.surface = "gateway"
         self.answered_by = None
+        # Name of the mirrored transport that committed the answer, shown on the settled chat card.
+        self.answered_via = None
         self.data = dict(data)
         self.data.setdefault("request_id", uuid.uuid4().hex)
         # Born Deny-only: a card tap may only deny until a renderer proves its card shows the whole

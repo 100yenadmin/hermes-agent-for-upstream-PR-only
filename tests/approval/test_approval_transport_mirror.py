@@ -6,6 +6,7 @@ import threading
 
 import pytest
 
+from agent.i18n import t
 from agent.memory_provider import spawn_context_thread
 from approval import (
     context as approval_context,
@@ -401,7 +402,7 @@ class _ChatCard:
             def message_len_fn_for_chat(self, chat_id):
                 return len
 
-            async def edit_message(self, chat_id, message_id, content):
+            async def edit_message(self, chat_id, message_id, content, *, finalize=False):
                 card.edits.append((message_id, content))
                 return type("Sent", (), {"success": True})()
 
@@ -430,7 +431,9 @@ def test_chat_session_mirrors_and_transport_answer_marks_card(mirror, platform):
     assert _done(thread, outcome) == {"resolved": True, "choice": "once", "reason": None}
     assert requests[0].request_id == card.request_id
     assert card.edits == [("card-1", settle_mod._timed_out_card_body(
-        card._ctx._status_adapter, "chat", settle_mod._transport_answer_text("once"), DATA["command"]))]
+        card._ctx._status_adapter, "chat", settle_mod._transport_answer_text("once", "phone"), DATA["command"]))]
+    # The card names the transport, so a group chat can tell a phone answer from someone's /approve.
+    assert "phone" in card.edits[0][1]
     assert card.typing == ["chat"]
     # A tap on the answered card resolves nothing, whichever button.
     for choice in ("deny", "once", "always"):
@@ -449,7 +452,7 @@ def test_card_tap_after_transport_answer_resolves_nothing(mirror):
     thread, outcome = mirror.start(notify, source=None, platform="telegram")
     assert _done(thread, outcome)["choice"] == "deny"
     assert approval.resolve_gateway_approval_card(SESSION, "once", seen[0]["request_id"]) == 0
-    assert observed == [("resolved", "deny", approval.ANSWERED_BY_TRANSPORT)]
+    assert observed == [("resolved", "deny", approval.ANSWERED_BY_TRANSPORT, "phone")]
     assert approval.list_gateway_approvals(SESSION) == []
 
 
@@ -476,3 +479,9 @@ def test_transport_answer_after_card_tap_is_ignored(mirror):
                                              answered_by=approval.ANSWERED_BY_TRANSPORT) == 0
     assert card.edits == [] and card.sends == []
     assert approval.list_gateway_approvals(SESSION) == []
+
+
+def test_answer_without_a_transport_name_keeps_the_plain_confirmation():
+    assert settle_mod._transport_answer_text("deny") == t("gateway.deny.denied_singular")
+    assert settle_mod._transport_answer_text("once", "phone") == (
+        t("gateway.approve.once_singular") + "\n" + t("gateway.exec_approval.answered_via", transport="phone"))

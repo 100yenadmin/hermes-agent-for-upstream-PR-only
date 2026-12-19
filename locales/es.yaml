@@ -659,6 +659,7 @@ gateway:
     smart_deny_heading: "⚠️ **DENEGACIÓN inteligente — anulación del propietario para una sola operación:**"
     timed_out_notice: "⌛ La aprobación expiró tras {window} — el comando NO se ejecutó. Pídeme que lo intente de nuevo si aún lo quieres, o aumenta approvals.timeout en config.yaml."
     timed_out_card_body: "{notice}\n```\n{command}\n```"
+    answered_via: "Respondido en {transport}."
     action_once: "Permitir una vez"
     action_session: "Permitir en la sesión"
     action_always: "Permitir siempre"

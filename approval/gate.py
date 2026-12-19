@@ -156,14 +156,15 @@ def resolve_gateway_approval(session_key: str, choice: str,
                              resolve_all: bool = False,
                              reason: Optional[str] = None,
                              request_id: Optional[str] = None,
-                             answered_by: Optional[str] = None) -> int:
+                             answered_by: Optional[str] = None,
+                             answered_via: Optional[str] = None) -> int:
     """Unblock waiting agent thread(s) from the gateway's /approve or /deny handler.
 
     *resolve_all* resolves every pending approval (``/approve all``); otherwise the oldest
     (FIFO) or the one matching *request_id*. *reason* is the ``/deny <reason>`` free text,
     relayed to the agent in the BLOCKED message. *answered_by* names a resolver other than the
-    session's own surfaces (``ANSWERED_BY_TRANSPORT``), for ``observe_gateway_answer``. Returns the
-    number resolved.
+    session's own surfaces (``ANSWERED_BY_TRANSPORT``) and *answered_via* the transport's name, for
+    ``observe_gateway_answer``. Returns the number resolved.
     """
     # Canonicalize where the answer is stored, not only in ``grant``: coalesced followers
     # (``choice == "once"`` covers only the leader) and the protected-write and elicitation
@@ -192,6 +193,7 @@ def resolve_gateway_approval(session_key: str, choice: str,
         for entry in targets:
             entry.result = choice
             entry.answered_by = answered_by
+            entry.answered_via = answered_via
             if reason:
                 entry.reason = reason
             entry.event.set()
@@ -317,13 +319,14 @@ def observe_gateway_settle(session_key: str, request_id: str, observer) -> bool:
 
 
 def observe_gateway_answer(session_key: str, request_id: str, observer) -> bool:
-    """Observe a pending approval like ``observe_gateway_settle``, as ``observer(reason, choice, answered_by)``:
-    the choice committed (None when none was) and the ``answered_by`` its resolver passed."""
+    """Observe a pending approval like ``observe_gateway_settle``, as
+    ``observer(reason, choice, answered_by, answered_via)``: the choice committed (None when none was)
+    and the ``answered_by`` and ``answered_via`` its resolver passed."""
     with _lock:
         entry = _entry_for_request(session_key, request_id)
         if entry is None:
             return False
-        entry.observers.append(lambda reason: observer(reason, entry.result, entry.answered_by))
+        entry.observers.append(lambda reason: observer(reason, entry.result, entry.answered_by, entry.answered_via))
         return True
 
 

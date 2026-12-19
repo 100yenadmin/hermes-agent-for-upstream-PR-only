@@ -58,7 +58,8 @@ def register_timeout_notice(
             _post_timeout_notice(runner._ctx, command, card_message_id, timeout_s, flagged),
             "Approval timeout notice scheduling error")
 
-    def answered(reason: str, choice: Optional[str], answered_by: Optional[str]) -> None:
+    def answered(reason: str, choice: Optional[str], answered_by: Optional[str],
+                 answered_via: Optional[str]) -> None:
         # A mirrored approval transport answered first: the card's buttons already resolve nothing
         # (its request left the queue), so mark the card answered instead of leaving it looking live.
         if reason != "resolved" or choice is None or answered_by != ANSWERED_BY_TRANSPORT:
@@ -67,7 +68,7 @@ def register_timeout_notice(
         if callable(still_current) and not still_current():
             return
         runner._schedule(
-            _post_transport_answer_notice(runner._ctx, command, card_message_id, choice),
+            _post_transport_answer_notice(runner._ctx, command, card_message_id, choice, answered_via),
             "Approval transport answer notice scheduling error")
 
     register_gateway_settle(session_key, request_id, settle)
@@ -94,14 +95,17 @@ async def _post_timeout_notice(
         logger.debug("Approval timeout notice failed", exc_info=True)
 
 
-def _transport_answer_text(choice: str) -> str:
-    """The confirmation ``/approve`` or ``/deny`` would have posted for *choice*."""
-    if choice == "deny":
-        return t("gateway.deny.denied_singular")
-    return t(f"gateway.approve.{choice}_singular")
+def _transport_answer_text(choice: str, transport: Optional[str] = None) -> str:
+    """The confirmation ``/approve`` or ``/deny`` would have posted for *choice*, plus which transport
+    answered, so a group chat can tell a phone answer from someone's ``/approve``."""
+    notice = t("gateway.deny.denied_singular") if choice == "deny" else t(f"gateway.approve.{choice}_singular")
+    if not transport:
+        return notice
+    return f"{notice}\n{t('gateway.exec_approval.answered_via', transport=transport)}"
 
 
-async def _post_transport_answer_notice(ctx, command: str, card_message_id: Optional[str], choice: str) -> None:
+async def _post_transport_answer_notice(ctx, command: str, card_message_id: Optional[str], choice: str,
+                                        transport: Optional[str] = None) -> None:
     from gateway.run import _interim_metadata
 
     from gateway.bot_peer_notices import automatic_notices_allowed
@@ -109,7 +113,7 @@ async def _post_transport_answer_notice(ctx, command: str, card_message_id: Opti
     adapter = ctx._status_adapter
     if not automatic_notices_allowed(getattr(ctx, "source", None)):
         return
-    notice = _transport_answer_text(choice)
+    notice = _transport_answer_text(choice, transport)
     try:
         if not (card_message_id and await _edit_card(adapter, ctx._status_chat_id, card_message_id, notice, command)):
             await adapter.send(ctx._status_chat_id, notice, metadata=_interim_metadata(ctx._status_thread_metadata))

@@ -659,6 +659,7 @@ gateway:
     smart_deny_heading: "⚠️ **Slim WEIER — eienaar-oorskrywing vir een bewerking:**"
     timed_out_notice: "⌛ Goedkeuring het na {window} uitgetel — die opdrag is NIE uitgevoer nie. Vra my om weer te probeer as jy dit steeds wil hê, of verhoog approvals.timeout in config.yaml."
     timed_out_card_body: "{notice}\n```\n{command}\n```"
+    answered_via: "Beantwoord in {transport}."
     action_once: "Eenmalig toelaat"
     action_session: "Sessie toelaat"
     action_always: "Altyd toelaat"
