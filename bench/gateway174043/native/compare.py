@@ -1,5 +1,6 @@
 """Exercise the outbound transport after publication or provider output."""
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import resource
 import sys
@@ -47,12 +48,14 @@ def produce(sid, session, peer, mode, count, pause):
     elif mode == "sse":
         assert peer.submit(chat(sid, {}, "stop"), False)
         assert peer.submit(b"data: [DONE]\n\n", False)
+    if hasattr(peer, "finish_batch"):
+        peer.finish_batch()
     return start
 
 
 async def checks():
     # Reject both frame-count and byte overflow, including the queued frame.
-    for arm in ("python", "rust"):
+    for arm in ("python", "rust", "batch"):
         for limits in [(1, 100), (100, 2)]:
             peer = await make_peer(arm, "text", limits)
             assert peer.submit(b"ab", False) and not peer.submit(b"x", False)
@@ -78,6 +81,14 @@ async def checks():
                     break
                 await asyncio.sleep(.01)
             assert peer.stats()[2] and not peer.submit(b"after-close", False)
+            peer.close()
+        if arm == "batch":
+            peer = await make_peer(arm, "text")
+            async with AsyncExitStack() as stack:
+                recv = await open_client(stack, "text", peer.port)
+                assert peer.submit(b"first", False) and await recv() == "first"
+                assert peer.submit(b"tail", False)
+                assert await asyncio.wait_for(recv(), 1) == "tail"
             peer.close()
         peer = await make_peer(arm, "text")
         async with AsyncExitStack() as stack:
@@ -137,6 +148,8 @@ async def main():
     if sys.argv[1] == "checks":
         await asyncio.wait_for(checks(), 30)
         return
+    # Do not let a small default pool serialize 32 paced producers in four groups.
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=32))
     arm, block = sys.argv[1], int(sys.argv[2])
     client = await asyncio.create_subprocess_exec(
         sys.executable, str(Path(__file__).with_name("client.py")),

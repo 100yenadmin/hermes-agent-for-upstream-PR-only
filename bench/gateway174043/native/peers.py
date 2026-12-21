@@ -154,16 +154,16 @@ class PythonPeer:
 
 
 async def make_peer(arm, mode, limits=LIMITS):
-    if arm == "rust":
+    if arm in ("rust", "batch"):
         from hermes_wire import Peer
-        return Peer(mode, *limits)
+        return Peer(mode, *limits, arm == "batch")
     peer = PythonPeer(mode, *limits, baseline=arm == "base")
     await peer.listen()
     return peer
 
 
 async def attach(arm, peer, session):
-    if arm != "rust":
+    if arm in ("base", "python"):
         await peer.ready.wait()
     if arm == "base":
         assert session.fanout.attach(WSTransport(peer, asyncio.get_running_loop()))

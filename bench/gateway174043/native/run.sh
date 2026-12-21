@@ -11,10 +11,10 @@ cargo --version
 cargo build --manifest-path "$b/Cargo.toml" --locked --release
 cp "$CARGO_TARGET_DIR/release/libhermes_wire.so" "$RUNNER_TEMP/native/hermes_wire.so"
 "$HERMES_PYTHON" "$b/compare.py" checks
-arms=(base python rust)
+arms=(base python rust batch)
 for block in 0 1 2 3 4; do
-  for offset in 0 1 2; do
-    arm=${arms[$(((block+offset)%3))]}
+  for offset in 0 1 2 3; do
+    arm=${arms[$(((block+offset)%4))]}
     "$HERMES_PYTHON" "$b/compare.py" "$arm" "$block"
   done
 done

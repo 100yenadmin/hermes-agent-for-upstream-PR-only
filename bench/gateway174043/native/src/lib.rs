@@ -4,6 +4,7 @@ use futures_util::{SinkExt, StreamExt};
 use pyo3::{exceptions::PyValueError, prelude::*};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, OnceLock};
+use tokio::time::{sleep_until, Duration, Instant};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -27,6 +28,9 @@ struct Queue {
     closed: bool,
     flushes: u64,
     sent: u64,
+    early: usize,
+    deadline: Option<Instant>,
+    previous: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -46,17 +50,27 @@ impl Mailbox {
 
     async fn batch(&self) -> Option<Vec<Frame>> {
         loop {
-            {
+            let deadline = {
                 let mut q = self.queue.lock().unwrap();
                 if q.closed {
                     return None;
                 }
                 let n = q.frames.len().min(MAX_BATCH);
-                if n != 0 {
+                let deadline = q.deadline.filter(|t| n < MAX_BATCH && *t > Instant::now());
+                if n != 0 && deadline.is_none() {
+                    q.deadline = None;
                     let batch: Vec<_> = q.frames.drain(..n).collect();
                     q.bytes -= batch.iter().map(|(_, data)| data.len()).sum::<usize>();
                     return Some(batch);
                 }
+                deadline
+            };
+            if let Some(at) = deadline {
+                tokio::select! {
+                    _ = sleep_until(at) => (),
+                    _ = self.wake.notified() => (),
+                }
+                continue;
             }
             // One receiver. Notify retains a permit across the unlock/wait race.
             self.wake.notified().await;
@@ -134,6 +148,7 @@ struct Peer {
     task: JoinHandle<()>,
     #[pyo3(get)]
     port: u16,
+    early: usize,
     frames: usize,
     bytes: usize,
 }
@@ -141,7 +156,7 @@ struct Peer {
 #[pymethods]
 impl Peer {
     #[new]
-    fn new(mode: String, frames: usize, bytes: usize) -> PyResult<Self> {
+    fn new(mode: String, frames: usize, bytes: usize, coalesce: bool) -> PyResult<Self> {
         if !matches!(mode.as_str(), "text" | "pcm" | "sse") {
             return Err(PyValueError::new_err("unknown stream kind"));
         }
@@ -156,6 +171,15 @@ impl Peer {
         let listener = rt.block_on(TcpListener::bind(("127.0.0.1", 0)))?;
         let port = listener.local_addr()?.port();
         let inner = Arc::new(Mailbox::default());
+        // Let role metadata and the first actual content through immediately.
+        let early = if !coalesce {
+            usize::MAX
+        } else if mode == "text" {
+            1
+        } else {
+            2
+        };
+        inner.queue.lock().unwrap().early = early;
         let writer = inner.clone();
         let task = rt.spawn(async move {
             // Every failure is terminal. Never resend partially written data.
@@ -166,6 +190,7 @@ impl Peer {
             inner,
             task,
             port,
+            early,
             frames,
             bytes,
         })
@@ -183,13 +208,32 @@ impl Peer {
             return false;
         }
         let idle = q.frames.is_empty();
+        let recent = self.early != usize::MAX
+            && q.previous
+                .replace(Instant::now())
+                .is_some_and(|at| at.elapsed() < Duration::from_millis(1));
+        if q.early > 0 {
+            q.early -= 1;
+        } else if idle && recent {
+            // Fixed deadline from the first tail frame. Later arrivals cannot extend it.
+            q.deadline = Some(Instant::now() + Duration::from_millis(1));
+        }
         q.bytes += data.len();
         q.frames.push_back((binary, data.to_vec()));
+        let full = q.frames.len() == MAX_BATCH;
         drop(q);
-        if idle {
+        if idle || full {
             self.inner.wake.notify_one();
         }
         true
+    }
+
+    // A logical end marker releases any pending tail without waiting for the timer.
+    fn finish_batch(&self) {
+        let mut q = self.inner.queue.lock().unwrap();
+        q.early = self.early;
+        q.deadline = None;
+        self.inner.wake.notify_one();
     }
 
     fn stats(&self) -> (u64, u64, bool) {
