@@ -1,28 +1,33 @@
-name: Gateway communications replay
+name: Gateway candidate checks
 on:
   push:
     branches: [evidence/gateway-174043]
+    paths: [.github/workflows/gateway174043.yml]
 permissions:
   contents: read
 jobs:
-  replay:
+  verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: 1e2065803553fe2a19db15327e0b9fd70a1a08e7
+          fetch-depth: 2
           persist-credentials: false
       - uses: ./.github/actions/setup-pm
         with:
           extras: '["web"]'
           test-environment: 'true'
-      - name: Compare gateway delivery and first text
+      - name: Verify the exact candidate
         run: |
-          mkdir results
-          bash bench/gateway174043/compare.sh
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: always()
-        with:
-          name: measurements
-          path: results/*.json*
-          if-no-files-found: warn
+          pwd
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "1e2065803553fe2a19db15327e0b9fd70a1a08e7"
+          scripts/run_tests.sh tests/gateway/test_stream_consumer.py tests/gateway/test_stream_final_contract.py tests/gateway/test_streaming_tts_consumer.py --file-retries 0 -o tmp_path_retention_policy=failed
+      - name: Repository checks
+        run: |
+          pwd
+          git rev-parse HEAD
+          export PATH="$(dirname "$HERMES_PYTHON"):$PATH"
+          "$HERMES_PYTHON" scripts/check --base e2b8af9c4b7e994c28311c5417098ab91c233942
