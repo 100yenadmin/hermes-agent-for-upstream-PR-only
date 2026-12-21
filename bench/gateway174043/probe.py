@@ -20,24 +20,12 @@ def probe(root):
     calls = []
 
     def respond(record):
-        calls.append(clock())
+        calls.append((clock(), record["body"]))
         return Text(ANSWER, chunk_chars=8, delay_per_chunk=0.005)
 
     with FakeLLMServer(respond, aux=lambda _: Text("short title")) as server:
-        data = {"model": "fake", "messages": [{"role": "user", "content": "test"}], "stream": True}
-        req = urllib.request.Request(server.base_url + "/chat/completions", json.dumps(data).encode(),
-                                     {"Content-Type": "application/json"})
-        start = clock()
-        with urllib.request.urlopen(req, timeout=5) as response:
-            for line in response:
-                if b"synt" in line:
-                    break
-            else:
-                raise AssertionError("missing direct output")
-            direct = (clock()-start)*1000
-            response.read()
         home, profile = write_chaos_home(root, server.base_url,
-            extra="auxiliary:\n  title_generation:\n    enabled: false\n")
+            extra="streaming:\n  enabled: true\nauxiliary:\n  title_generation:\n    enabled: false\n")
         env = hermetic_env(home, profile, new_tag())
         for key in list(env):
             if key.startswith(("XDG_", "DBUS_")):
@@ -57,17 +45,30 @@ def probe(root):
                 for i in range(2):
                     idx = len(viewer.frames)
                     calls.clear()
-                    start = clock()
+                    submitted = clock()
                     viewer.call("prompt.submit", session_id=sid, text="test", input_id=f"probe-{i}")
                     viewer.wait_for(lambda f: f.get("params", {}).get("type") == "message.delta"
-                                    and (f["params"].get("data") or {}).get("text"), "first words", idx)
+                                    and (f["params"].get("payload") or {}).get("text"), "first words", idx)
                     first = clock()
                     viewer.wait_for(lambda f: f.get("params", {}).get("type") == "message.complete", "completion", idx)
                     events = [f["params"] for f in viewer.frames[idx:] if f.get("method") == "event"]
-                    output = "".join((e.get("data") or {}).get("text") or "" for e in events if e["type"]=="message.delta")
+                    output = "".join((e.get("payload") or {}).get("text") or "" for e in events if e["type"]=="message.delta")
                     assert output.strip() == ANSWER and calls, "text parity"
-                    row = dict(turn=i, direct_ms=direct, request_ms=(calls[0]-start)*1000,
-                               text_ms=(first-start)*1000, complete_ms=(clock()-start)*1000)
+                    complete = clock()
+                    arrival, data = calls[0]
+                    req = urllib.request.Request(server.base_url + "/chat/completions", json.dumps(data).encode(),
+                                                 {"Content-Type": "application/json"})
+                    start = clock()
+                    with urllib.request.urlopen(req, timeout=5) as response:
+                        for line in response:
+                            if b"synt" in line:
+                                break
+                        else:
+                            raise AssertionError("missing direct output")
+                        direct = (clock()-start)*1000
+                        response.read()
+                    row = dict(turn=i, direct_ms=direct, request_ms=(arrival-submitted)*1000,
+                               text_ms=(first-submitted)*1000, complete_ms=(complete-submitted)*1000)
                     print(row, flush=True)
                     with open("results/probe.jsonl", "a") as out:
                         print(json.dumps(row), file=out)
