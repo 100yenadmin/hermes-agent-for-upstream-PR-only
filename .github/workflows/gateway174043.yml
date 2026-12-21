@@ -1,0 +1,31 @@
+name: Gateway communications replay
+on:
+  push:
+    branches: [evidence/gateway-174043]
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pm
+        with:
+          extras: '["web"]'
+          test-environment: 'true'
+      - name: Synthetic gateway probe
+        run: |
+          pwd
+          git rev-parse HEAD
+          mkdir results
+          export PYTHONPATH="$PWD"
+          "$HERMES_PYTHON" bench/gateway174043/probe.py
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: measurements
+          path: results/*.json*
+          if-no-files-found: warn
