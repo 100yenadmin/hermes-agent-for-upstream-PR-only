@@ -1,6 +1,5 @@
 """Loopback control using the upstream gateway fixture. Save synthetic timings only."""
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -84,5 +83,6 @@ def probe(root):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as temp:
-        probe(Path(temp))
+    # Only used on disposable hosted runners. Late helper writes must not race
+    # a per-turn recursive cleanup of the isolated sandbox.
+    probe(Path(tempfile.mkdtemp(prefix="synthetic-gateway-")))
