@@ -1,33 +1,29 @@
-name: Gateway candidate checks
+name: Loopback WebSocket comparison
 on:
   push:
     branches: [evidence/gateway-174043]
-    paths: [.github/workflows/gateway174043.yml]
+    paths: [.github/workflows/gateway174043.yml, bench/gateway174043/wire.py]
 permissions:
   contents: read
 jobs:
-  verify:
+  replay:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 1e2065803553fe2a19db15327e0b9fd70a1a08e7
-          fetch-depth: 2
           persist-credentials: false
       - uses: ./.github/actions/setup-pm
         with:
           extras: '["web"]'
           test-environment: 'true'
-      - name: Verify the exact candidate
+      - name: Compare concurrent loopback connections
         run: |
-          pwd
-          git rev-parse HEAD
-          test "$(git rev-parse HEAD)" = "1e2065803553fe2a19db15327e0b9fd70a1a08e7"
-          scripts/run_tests.sh tests/gateway/test_stream_consumer.py tests/gateway/test_stream_final_contract.py tests/gateway/test_streaming_tts_consumer.py --file-retries 0 -o tmp_path_retention_policy=failed
-      - name: Repository checks
-        run: |
-          pwd
-          git rev-parse HEAD
-          export PATH="$(dirname "$HERMES_PYTHON"):$PATH"
-          "$HERMES_PYTHON" scripts/check --base e2b8af9c4b7e994c28311c5417098ab91c233942
+          mkdir results
+          bash bench/gateway174043/wire.sh
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: measurements
+          path: results/*.json*
+          if-no-files-found: warn
