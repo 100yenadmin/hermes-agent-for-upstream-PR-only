@@ -1,8 +1,8 @@
-name: Session publish through loopback
+name: Outbound transport comparison
 on:
   push:
     branches: [evidence/gateway-174043]
-    paths: [.github/workflows/gateway174043.yml, bench/gateway174043/session_path.py]
+    paths: [.github/workflows/gateway174043.yml, 'bench/gateway174043/native/**']
 permissions:
   contents: read
 jobs:
@@ -17,10 +17,10 @@ jobs:
         with:
           extras: '["web"]'
           test-environment: 'true'
-      - name: Verify session publication and actual encoder coverage
+      - name: Check and compare native and Python socket transports
         run: |
           mkdir results
-          bash bench/gateway174043/session_path.sh
+          bash bench/gateway174043/native/run.sh
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
