@@ -1,8 +1,10 @@
 # Hermes gateway delivery measurements
 
+**Scope correction.** This Rust experiment changed the direct frame writer. Normal session events arrive pre-encoded. The gateway timings here cannot establish the effect of native encoding on those events. See the [corrected session comparison](../session/RESULT.md) for verified encoder use through replay, fanout and loopback sockets.
+
 **The largest repeatable latency saving was in the messaging queue.** For short completed replies with one active session, waking the consumer when work finishes cut the 95th percentile from 51.90 ms to 3.89 ms. The full mixed workload also includes replies where an ordinary preview arrives first. In that case the existing preview timer still applies.
 
-The Rust encoder changed the cost of a small WebSocket delta from 1.98 to 0.34 µs. A 32-frame batch saves about 0.05 ms of encoding at those rates. The recording socket accepts writes without suspending, so its throughput measures processing cost only. In particular, its 32-session rate changed even between implementations with identical WebSocket code. Use the [separate concurrent loopback check](../wire/RESULT.md) for capacity decisions.
+The Rust encoder changed the cost of a small WebSocket delta from 1.98 to 0.34 µs. A 32-frame batch saves about 0.05 ms of encoding at those rates. The recording socket accepts writes without suspending, so its throughput measures processing cost only. In particular, its 32-session rate changed even between implementations with identical WebSocket code. The [direct writer check](../wire/RESULT.md) measures loopback capacity for unencoded inputs.
 
 | Endpoint | Baseline | Candidate | Sample per version | Receipt |
 | --- | ---: | ---: | ---: | --- |

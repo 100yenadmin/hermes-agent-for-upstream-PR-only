@@ -1,5 +1,7 @@
 # Gateway frame encoding over simultaneous WebSockets
 
+**Scope correction.** This Rust experiment changed the direct frame writer. Normal session events arrive pre-encoded. The gateway timings here cannot establish the effect of native encoding on those events. See the [corrected session comparison](../session/RESULT.md) for verified encoder use through replay, fanout and loopback sockets.
+
 The Rust encoder helped in all five blocks. At 32 connections, throughput rose from 2,017 to 2,315 batches/s (+14.8%) and first-frame p95 fell from 15.71 to 13.65 ms (−2.07 ms, using unrounded values). CPU per batch fell about 13%. These gains fall short of the proposed 20% capacity or 10 ms plus 10% latency criteria.
 
 ## Method

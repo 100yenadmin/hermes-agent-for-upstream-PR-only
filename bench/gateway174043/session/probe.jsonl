@@ -1,0 +1,6 @@
+{"turn": 0, "arm": "base", "matched_text": true, "deltas": 6, "cumulative_native_calls": 0}
+{"turn": 1, "arm": "base", "matched_text": true, "deltas": 6, "cumulative_native_calls": 0}
+{"turn": 0, "arm": "python", "matched_text": true, "deltas": 6, "cumulative_native_calls": 0}
+{"turn": 1, "arm": "python", "matched_text": true, "deltas": 6, "cumulative_native_calls": 0}
+{"turn": 0, "arm": "rust", "matched_text": true, "deltas": 6, "cumulative_native_calls": 6}
+{"turn": 1, "arm": "rust", "matched_text": true, "deltas": 6, "cumulative_native_calls": 12}
