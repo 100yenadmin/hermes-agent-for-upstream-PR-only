@@ -1,6 +1,14 @@
 # Gateway communication experiments for [#174043](https://github.com/NousResearch/hermes-agent/issues/174043)
 
-**Use the [session test](gateway174043/session/RESULT.md) for normal session traffic.** Hermes encodes those events before they reach the writer. With Rust on the actual encoding path, throughput improved in three of five paired 32-session blocks and first-frame p95 did not beat main.
+## Native transport
+
+[Full report and measurements](gateway174043/transport/RESULT.md) · [Worker queueing control](gateway174043/transport-control/RESULT.md) · [Prototype](gateway174043/native)
+
+The native prototype handles cross-thread queues, batching and actual socket writes. At 32 peers the median paired change in streams/s for batched Rust versus optimized Python was +36.3% on text bursts, +3.7% on paced text, +72.3% on synthetic chat SSE and +60.9% on synthetic desktop PCM. Each arm ran 320 streams per workload at that load, except paced text with 160. First content improved by less than 10 ms in each case. The sender spent more CPU on burst text and less on paced text. Use `bash bench/gateway174043/native/run.sh` in the linked experiment. No production transport was enabled.
+
+## Earlier encoding and messaging experiments
+
+**Use the [session test](gateway174043/session/RESULT.md) to assess encoding alone.** Hermes encodes those events before they reach the writer. With Rust on the actual encoding path, throughput improved in three of five paired 32-session blocks and first-frame p95 did not beat main.
 
 | Run | Measurement | Main or optimized Python | Candidate | Sample per version | Reproduce |
 | --- | --- | ---: | ---: | ---: | --- |
