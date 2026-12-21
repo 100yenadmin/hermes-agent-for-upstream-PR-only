@@ -1,0 +1,32 @@
+--- a/tui_gateway/event_replay.py
++++ b/tui_gateway/event_replay.py
+@@ -16,6 +16,7 @@
+ from __future__ import annotations
+ 
+ import json
++import orjson
+ import threading
+ import uuid
+ from collections import OrderedDict, deque
+@@ -84,8 +85,19 @@
+     # other threads' frames. The server-owned seq is restored when replaying, so the snapshot can
+     # be serialized before sequence assignment without retaining the mutable params dict.
+     params.pop("seq", None)
+-    frozen = json.dumps(params, ensure_ascii=False, separators=(",", ":"))
+-    _record_event(sid, params, frozen.encode("utf-8", errors="surrogatepass"))
++    if params.get("type") == "message.delta":
++        try:
++            raw = orjson.dumps(params)
++        except TypeError:
++            raw = None
++    else:
++        raw = None
++    if raw is None:
++        frozen = json.dumps(params, ensure_ascii=False, separators=(",", ":"))
++        raw = frozen.encode("utf-8", errors="surrogatepass")
++    else:
++        frozen = raw.decode("utf-8")
++    _record_event(sid, params, raw)
+     if len(obj) == 3 and obj.get("jsonrpc") == "2.0":
+         # Only the fixed envelope and the server-assigned integer are outside the encoder.
+         return '{"jsonrpc":"2.0","method":"event","params":' + frozen[:-1] + ',"seq":' + str(params["seq"]) + '}}'
