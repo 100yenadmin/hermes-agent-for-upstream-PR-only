@@ -1,0 +1,24 @@
+--- a/tui_gateway/transport.py
++++ b/tui_gateway/transport.py
+@@ -16,6 +16,7 @@
+ import errno
+ import json
+ import logging
++import orjson
+ import os
+ import threading
+ from typing import Any, Callable, Optional, Protocol, runtime_checkable
+@@ -85,6 +86,13 @@
+     the original id. Shared by every transport: without it the TypeError escaped from a pool
+     worker (the executor swallows it), so the client waited forever with no log line (#92506)."""
+     try:
++        # Benchmark only. Restrict the experiment to plain streaming event frames.
++        params = obj.get("params")
++        if isinstance(params, dict) and params.get("type") == "message.delta":
++            try:
++                return orjson.dumps(obj).decode("utf-8")
++            except TypeError:
++                pass
+         return json.dumps(obj, ensure_ascii=False)
+     except (TypeError, ValueError) as exc:
+         rid = obj.get("id") if isinstance(obj, dict) else None

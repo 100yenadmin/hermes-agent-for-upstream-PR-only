@@ -16,25 +16,10 @@ jobs:
         with:
           extras: '["web"]'
           test-environment: 'true'
-      - name: Synthetic gateway probe
+      - name: Compare gateway delivery and first text
         run: |
-          pwd
-          git rev-parse HEAD
           mkdir results
-          export PYTHONPATH="$PWD"
-          "$HERMES_PYTHON" bench/gateway174043/probe.py
-      - name: Verify the regression on the base and test the candidate
-        run: |
-          pwd
-          git rev-parse HEAD
-          git apply bench/gateway174043/contract.patch
-          if scripts/run_tests.sh tests/gateway/test_stream_consumer.py -k test_worker_boundary_wakes_idle_consumer --file-retries 0 -o tmp_path_retention_policy=failed > "$RUNNER_TEMP/red" 2>&1; then
-            echo "unexpected pass on base"; exit 1
-          fi
-          tail -30 "$RUNNER_TEMP/red"
-          grep '2 failed' "$RUNNER_TEMP/red"
-          git apply bench/gateway174043/wakeup.patch
-          scripts/run_tests.sh tests/gateway/test_stream_consumer.py tests/gateway/test_stream_final_contract.py tests/gateway/test_streaming_tts_consumer.py --file-retries 0 -o tmp_path_retention_policy=failed
+          bash bench/gateway174043/compare.sh
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:

@@ -1,5 +1,7 @@
 """Loopback control using the upstream gateway fixture. Save synthetic timings only."""
 import json
+import re
+import os
 import subprocess
 import sys
 import tempfile
@@ -26,6 +28,8 @@ def probe(root):
         home, profile = write_chaos_home(root, server.base_url,
             extra="streaming:\n  enabled: true\nauxiliary:\n  title_generation:\n    enabled: false\n")
         env = hermetic_env(home, profile, new_tag())
+        if os.getenv("WHEEL_DIR"):
+            env["PYTHONPATH"] += os.pathsep + os.environ["WHEEL_DIR"]
         for key in list(env):
             if key.startswith(("XDG_", "DBUS_")):
                 env.pop(key)
@@ -68,6 +72,13 @@ def probe(root):
                         response.read()
                     row = dict(turn=i, direct_ms=direct, request_ms=(arrival-submitted)*1000,
                                text_ms=(first-submitted)*1000, complete_ms=(complete-submitted)*1000)
+                    paths = [root/"gateway.log", *(profile/"logs").glob("*.log")]
+                    marks = [line for path in paths for line in path.read_text(errors="replace").splitlines()
+                             if "Turn timing:" in line and "http_send=" in line]
+                    if marks:
+                        row["trace_ms"] = {k:int(v) for k,v in re.findall(
+                            r"\b(agent_ready|worker_start|prompt_built|http_send|headers|first_delta)=(\d+)", marks[-1])}
+                    row.update(arm=sys.argv[1] if len(sys.argv)>1 else "base", sample=int(sys.argv[2]) if len(sys.argv)>2 else 0)
                     print(row, flush=True)
                     with open("results/probe.jsonl", "a") as out:
                         print(json.dumps(row), file=out)
