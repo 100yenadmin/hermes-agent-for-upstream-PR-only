@@ -244,8 +244,8 @@ def _start(
         detached_only=run_origin == "auto",
     )
     result = _run_batch(batch, background)
-    from agent.subagents.background import ADMISSION_FAILED
-    if any(entry.get("reason") == ADMISSION_FAILED for entry in batch.refused):
+    from agent.subagents.background import ADMISSION_FAILED, AT_CAPACITY
+    if any(entry.get("reason") in (ADMISSION_FAILED, AT_CAPACITY) for entry in batch.refused):
         _release_resume(sid, spec)
     return result, None
 

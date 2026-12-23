@@ -15,7 +15,9 @@ from functools import partial
 from typing import Any, Dict, List, Optional
 
 from hermes_cli.observability.shared_metrics_loop import begin_delegation_run, finish_delegation_unit
-from agent.subagents.background import ADMISSION_FAILED, REPORTS_FULL, RETIRING, _new_delegation_id, record_unit_child
+from agent.subagents.background import (
+    ADMISSION_FAILED, AT_CAPACITY, REPORTS_FULL, RETIRING, _new_delegation_id, active_goals_for_session, record_unit_child,
+)
 from agent.subagents.child_run import _attach_child, _close_child, _detach_child, _fabricated_entry, _signal_child_stop
 from agent.subagents.config import _get_max_async_children
 from agent.subagents.live_log import show_transcript_paths
@@ -296,11 +298,7 @@ _SYNC_FALLBACK_NOTES = {
         "job, a Kanban worker, or a stateless HTTP endpoint). The subagent(s) ran SYNCHRONOUSLY and the result is included above."
     ),
     RETIRING: "The backend is retiring, so the subagent(s) ran SYNCHRONOUSLY instead of in the background.",
-    "at_capacity": (
-        "The background delegation pool was at capacity (delegation.max_concurrent_children), so the subagent(s) ran "
-        "SYNCHRONOUSLY and the result is included above. Raise "
-        "delegation.max_concurrent_children in config.yaml to allow more concurrent background delegations."
-    ),
+    "unscheduled": "The background run could not be scheduled, so the subagent(s) ran SYNCHRONOUSLY and the result is included above.",
     REPORTS_FULL: (
         "This profile has reached its limit for outstanding background reports, including work still running "
         "in other chats. The subagent(s) ran SYNCHRONOUSLY and the result is included above. Delivering those "
@@ -504,8 +502,8 @@ def _restore_parent_cancellation(unit: _Batch) -> None:
 def _dispatch_background(batch: _Batch) -> str:
     """Dispatch the call as independent async units (see ``_units_of``) and return the tool result JSON. Every unit
     of one call shares ONE pool slot (``slot_key``), so grouping never changes capacity accounting. Falls back to
-    running synchronously (with an explanatory ``note``) when the session cannot receive detached completions or the
-    async pool is at capacity."""
+    running synchronously (with an explanatory ``note``) when the session cannot receive detached completions; a full
+    pool refuses the call instead, because an inline run would keep a live chat from answering until it ends."""
     wake_sid = _resolve_async_wake_sid(
         batch.origin_wake_sid, batch.origin_session_history_delivery,
         oneshot_session=getattr(batch.parent_agent, "_oneshot_session", None) is True,  # agent_is_oneshot's pin
@@ -549,7 +547,7 @@ def _dispatch_background(batch: _Batch) -> str:
             sent, fallback, refusal = _submit_units(batch, units, start, partial(_hand_off, call, fields, registration))
         # The registration is closed: unsubmitted units are withdrawn and the retirement fence is free again.
         if refusal is not None:
-            return _refused_call(batch, units, refusal)
+            return _refused_call(batch, units, refusal, routing)
         dispatched.extend(sent)
         if fallback is None:
             break
@@ -620,7 +618,7 @@ def _submit_units(batch: _Batch, units: list[_Batch], start: int,
     return dispatched, None, None
 
 
-def _refused_call(batch: _Batch, units: list[_Batch], refusal: dict) -> str:
+def _refused_call(batch: _Batch, units: list[_Batch], refusal: dict, routing: dict) -> str:
     """Tool result for a call whose first unit was refused, so nothing of it was dispatched."""
     if refusal.get("reason") == ADMISSION_FAILED:
         from tools.registry import tool_error
@@ -636,10 +634,24 @@ def _refused_call(batch: _Batch, units: list[_Batch], refusal: dict) -> str:
     if reason == RETIRING:
         logger.info("delegate_task: backend is retiring; running the whole batch synchronously instead.")
         return _run_sync_with_note(batch, RETIRING)
-    # A full report ledger (``reports_full``) is not the pool: its note must not advise a bigger pool.
-    note = REPORTS_FULL if reason == REPORTS_FULL else "at_capacity"
+    if reason == AT_CAPACITY:
+        return _refuse_full_pool(batch, units, routing)
+    note = REPORTS_FULL if reason == REPORTS_FULL else "unscheduled"
     logger.info("delegate_task: async dispatch refused (%s: %s); running the whole batch synchronously instead.", note, error)
     return _run_sync_with_note(batch, note)
+
+def _refuse_full_pool(batch: _Batch, units: list[_Batch], routing: dict) -> str:
+    """Nothing starts and the turn goes on. Slots are process-wide, so only this chat's own work is named."""
+    from tools.registry import tool_error
+    limit = routing["max_async_children"]
+    running = active_goals_for_session(
+        routing["session_key"], routing["origin_ui_session_id"], routing["parent_session_id"] or "")
+    after = ("Their results will arrive as new messages; delegate again then." if running
+             else "Other chats hold the slots, so nothing will wake you here: tell the user this work has not started.")
+    error = (f"Not started: all {limit} background delegation slots are in use (delegation.max_concurrent_children). "
+             f"Do not retry in this turn. {after}")
+    _refuse_unlaunched(batch, units, error, completed=True, reason=AT_CAPACITY)
+    return tool_error(error, status="rejected", reason=AT_CAPACITY, running_in_this_chat=running)
 
 def _settle_refused_transcripts(refused: list[dict[str, Any]], live_deleg_id: Optional[str], live_writers: list,
                                 live_home: Any, *, completed: bool = False) -> None:
@@ -653,13 +665,14 @@ def _settle_refused_transcripts(refused: list[dict[str, Any]], live_deleg_id: Op
         update_manifest_statuses(live_deleg_id, refused, home=live_home, completed=completed)
 
 
-def _refuse_unlaunched(batch: _Batch, units: list[_Batch], error: str, *, completed: bool) -> None:
+def _refuse_unlaunched(batch: _Batch, units: list[_Batch], error: str, *, completed: bool,
+                       reason: str = ADMISSION_FAILED) -> None:
     entries: list[dict[str, Any]] = []
     for unit in units:
         for i, _, child in unit.children:
             entry = _fabricated_entry(i, "error", error, child)
             entry.pop("_child_role", None)
-            entry["reason"] = ADMISSION_FAILED
+            entry["reason"] = reason
             entries.append(entry)
             _release_refused_child(batch, child, admission_failed=True)
     _settle_refused_transcripts(entries, batch.live_deleg_id, batch.live_writers, batch.live_home, completed=completed)

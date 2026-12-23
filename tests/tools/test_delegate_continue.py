@@ -188,7 +188,11 @@ def test_an_inherited_route_refuses_once_the_parent_switched_provider():
     assert (model.builds[1]["provider"], model.builds[1]["base_url"]) == ("openrouter", "https://openrouter.ai/api/v1")
 
 
-def test_a_continue_refused_at_admission_can_be_continued_again():
+@pytest.mark.parametrize("reason,refuse", [
+    ("admission_failed", lambda: patch("agent.subagents.background._persist_dispatch", side_effect=OSError("disk full"))),
+    ("at_capacity", lambda: patch("agent.subagents.batch._get_max_async_children", return_value=0)),
+])
+def test_a_continue_refused_at_admission_can_be_continued_again(reason, refuse):
     from agent.subagents.spawn import delegate_task
     from agent.subagents.registry import _recent_subagents
 
@@ -196,10 +200,10 @@ def test_a_continue_refused_at_admission_can_be_continued_again():
     parent = _parent()
     with patch("run_agent.AIAgent", side_effect=model):
         sid, _ = _spawn(parent, "write the parser")
-        with patch("agent.subagents.background._persist_dispatch", side_effect=OSError("disk full")):
+        with refuse():
             out = json.loads(delegate_task(action="continue", subagent_id=sid, message="more", background=True,
                                            parent_agent=parent))
-        assert out.get("reason") == "admission_failed", out
+        assert out.get("reason") == reason, out
         assert len(model.turns) == 1 and "resume" in _recent_subagents[sid]  # never ran, nothing consumed
 
         out = json.loads(delegate_task(action="continue", subagent_id=sid, message="more", background=True,

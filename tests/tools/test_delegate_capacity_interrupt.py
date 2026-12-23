@@ -1,4 +1,4 @@
-"""A rejected background batch retains synchronous cancellation ownership."""
+"""A full pool refuses a background batch; one that falls back inline keeps synchronous cancellation ownership."""
 
 from __future__ import annotations
 
@@ -123,7 +123,7 @@ def registry_state(tmp_path, monkeypatch):
     async_delegation._reset_for_tests()
 
 
-@pytest.mark.parametrize("rejection", ["capacity", "schedule_failure", "partial_schedule_failure"])
+@pytest.mark.parametrize("rejection", ["schedule_failure", "partial_schedule_failure"])
 @pytest.mark.parametrize("stop_timing", ["running", "during_admission"])
 @pytest.mark.parametrize("stop_kind", ["soft", "hard"])
 def test_rejected_background_child_stops_with_parent(
@@ -145,26 +145,11 @@ def test_rejected_background_child_stops_with_parent(
         batch = _batch(parent, background_child, child, pending_child)
     else:
         batch = _batch(parent, child)
-    occupied = threading.Event()
-    release_occupier = threading.Event()
     admission_started = threading.Event()
     continue_admission = threading.Event()
     outcome = Future()
 
-    def occupy_slot():
-        occupied.set()
-        assert release_occupier.wait(30)
-        return {"status": "completed", "summary": "slot released"}
-
-    if rejection == "capacity":
-        accepted = async_delegation.dispatch_async_delegation(
-            goal="occupy the only slot", context=None, toolsets=None, role="leaf",
-            model=child.model, session_key="other-session", runner=occupy_slot,
-            max_async_children=1,
-        )
-        assert accepted["status"] == "dispatched"
-        assert occupied.wait(5)
-    elif rejection == "schedule_failure":
+    if rejection == "schedule_failure":
         class RejectingExecutor:
             def submit(self, *_args, **_kwargs):
                 raise RuntimeError("executor shut down")
@@ -257,7 +242,6 @@ def test_rejected_background_child_stops_with_parent(
             child.hard_interrupt("test teardown")
         child.allow_finish.set()
         worker.join(timeout=5)
-        release_occupier.set()
         if background_child is not None:
             async_delegation.interrupt_for_session(parent_session_id=parent.session_id)
             for extra in (background_child, pending_child):
@@ -268,10 +252,61 @@ def test_rejected_background_child_stops_with_parent(
                 assert not extra.closed_while_running
             completed_ids = {registry_state.get(timeout=5)["delegation_id"] for _ in accepted_ids}
             assert completed_ids == set(accepted_ids)
-        if rejection == "capacity":
-            completion = registry_state.get(timeout=5)
-            assert completion["delegation_id"] == accepted["delegation_id"]
         assert not worker.is_alive()
+
+
+@pytest.fixture
+def full_pool(registry_state):
+    """The only slot is taken by a run that ends with the test; yields a function that takes it for a session."""
+    release = threading.Event()
+
+    def occupy(session_id):
+        accepted = async_delegation.dispatch_async_delegation(
+            goal="audit the parser", context=None, toolsets=None, role="leaf", model="test-model",
+            session_key=session_id, parent_session_id=session_id, max_async_children=1,
+            runner=lambda: {"status": "completed", "summary": str(release.wait(30))},
+        )
+        assert accepted["status"] == "dispatched"
+
+    yield occupy
+    release.set()
+
+
+def _dispatch_in_thread(batch):
+    outcome = Future()
+    threading.Thread(target=lambda: outcome.set_result(json.loads(_dispatch_background(batch))), daemon=True).start()
+    return outcome
+
+
+@pytest.mark.parametrize("owner", ["capacity-interrupt-parent", "another-chat"])
+def test_a_full_pool_refuses_at_once_instead_of_holding_the_turn(full_pool, owner):
+    full_pool(owner)
+    parent, children = _Parent(), [_ControlledChild(), _ControlledChild()]
+    outcome = _dispatch_in_thread(_batch(parent, *children))
+    try:
+        result = outcome.result(timeout=5)  # the slot is still taken: an inline run would never return here
+    finally:
+        for child in children:
+            child.hard_interrupt("test teardown")
+            child.allow_finish.set()
+    assert (result["status"], result["reason"]) == ("rejected", "at_capacity")
+    assert "all 1 background delegation slots are in use" in result["error"]
+    own = owner == parent.session_id
+    assert result["running_in_this_chat"] == (["audit the parser"] if own else [])
+    assert ("arrive as new messages" in result["error"]) is own  # nothing wakes a chat that owns no running work
+    assert not any(child.started.is_set() for child in children)
+    assert [child.close_count for child in children] == [1, 1] and parent._active_children == []
+
+
+def test_a_one_shot_session_still_joins_its_children_when_the_pool_is_full(full_pool):
+    full_pool("another-chat")
+    parent, child = _Parent(), _ControlledChild()
+    parent._oneshot_session = True
+    outcome = _dispatch_in_thread(_batch(parent, child))
+    assert child.started.wait(5)
+    parent.interrupt("stop")
+    child.allow_finish.set()
+    assert "SYNCHRONOUSLY" in outcome.result(timeout=5)["note"]
 
 
 @pytest.mark.parametrize("count,independent", [(1, False), (3, False), (3, True)])

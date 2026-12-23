@@ -64,6 +64,8 @@ ADMISSION_CONFLICT_ERROR = ("Failed to schedule async delegation: its delegation
                             "Background work was not started.")
 # The backend is retiring: no background work is admitted, so the caller may still run it inline.
 RETIRING = "retiring"
+# Every pool slot is taken.
+AT_CAPACITY = "at_capacity"
 _DEFAULT_MAX_ASYNC_CHILDREN = 3
 # The ledger refused the dispatch (``delegation_capacity``): too many child reports are still owed.
 REPORTS_FULL = "reports_full"
@@ -814,6 +816,11 @@ def has_live_for_session(session_key: str = "", origin_ui_session_id: str = "", 
     return bool(_session_records(_LIVE_STATES, session_key, origin_ui_session_id, parent_session_id))
 
 
+def active_goals_for_session(session_key: str = "", origin_ui_session_id: str = "", parent_session_id: str = "") -> list[str]:
+    """Goals of the units of a session that hold a pool slot."""
+    return [r["goal"][:120] for r in _session_records(_ACTIVE_STATES, session_key, origin_ui_session_id, parent_session_id)]
+
+
 def _new_delegation_id() -> str:
     return f"deleg_{uuid.uuid4().hex[:8]}"
 
@@ -959,7 +966,7 @@ def _register_dispatch(
             active_slots = {r.get("slot_key") or r["delegation_id"] for r in _records.values()
                             if r.get("status") in _ACTIVE_STATES}
             if record["slot_key"] not in active_slots and len(active_slots) >= max_async_children:
-                return 0, {"status": "rejected", "error": capacity_error}
+                return 0, {"status": "rejected", "reason": AT_CAPACITY, "error": capacity_error}
             _records.update(additions)
             live_units = sum(1 for r in _records.values() if r.get("status") in _LIVE_STATES)
         _persist_dispatch(*records)

@@ -293,14 +293,14 @@ def test_retirement_never_offers_background_work(harness, monkeypatch, detached_
         assert "retiring" in result["note"] and "SYNCHRONOUSLY" in result["note"]
 
 
-def test_capacity_rejection_still_falls_back_inline(harness):
+def test_a_scheduler_failure_still_falls_back_inline(harness):
     harness["script"]("scheduler")
     batch, *_ = _batch(1)
 
     result = json.loads(_dispatch_background(batch))
 
     assert harness["inline"] == [[0]]
-    assert "SYNCHRONOUSLY" in result["note"]
+    assert "SYNCHRONOUSLY" in result["note"] and "could not be scheduled" in result["note"]
 
 
 def test_mid_split_admission_failure_keeps_dispatched_units_and_refuses_the_rest(harness, tmp_path):
