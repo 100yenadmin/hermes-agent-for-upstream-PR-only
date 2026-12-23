@@ -433,9 +433,12 @@ The contract is deliberately narrow:
   session**. Its rendered bytes are frozen on compression and recovered from
   the already-persisted full system prompt after a process restart/resume;
   plugin state is not re-read for an existing session.
-- `max_chars` is capped at 4,000 characters. All plugin sections together,
-  including their audit headings, are capped at 8,000 characters and 32
-  sections. Empty, non-string, oversized, aggregate-over-budget, or raising
+- All plugin sections together, including their audit headings, may use 1% of
+  the model's context window (4 characters per token), and one section half of
+  that: 8,000 and 4,000 characters up to a 200K window, 40,000 and 20,000 at 1M.
+  `plugins.system_prompt_total_chars` sets a fixed total instead. `max_chars`
+  defaults to 4,000; pass a larger value to use more. At most 32 sections are
+  accepted. Empty, non-string, oversized, aggregate-over-budget, or raising
   sections are skipped with a warning; prompt construction continues.
 - Every accepted section is named in the prompt and logged at session start
   with its plugin, position, and character count.

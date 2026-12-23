@@ -20,6 +20,7 @@ import types
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Union
 
+from hermes_cli.config import cfg_get, load_config_readonly
 from hermes_cli.middleware import OBSERVER_SCHEMA_VERSION
 from hermes_cli.plugin_sdk.delivery import Delivery, SdkCallback, UninspectableEvent, on_event_delivered
 
@@ -129,13 +130,24 @@ def _policy_error_block_directive(
 # System-prompt sections are tightly bounded: they become high-trust prompt bytes charged every turn.
 SYSTEM_PROMPT_SECTION_POSITIONS = frozenset({"after_memory"})
 DEFAULT_SYSTEM_PROMPT_SECTION_MAX_CHARS = 4_000
-MAX_SYSTEM_PROMPT_SECTION_CHARS = 4_000
 MAX_SYSTEM_PROMPT_SECTIONS = 32
+# Character limits at a 200K window and below; larger windows get the same 1% share.
+MAX_SYSTEM_PROMPT_SECTION_CHARS = 4_000
 MAX_SYSTEM_PROMPT_SECTIONS_TOTAL_CHARS = 8_000
+_WINDOW_TOKENS_PER_SECTION_CHAR = 25  # 1% of the window at ~4 characters per token
 _SYSTEM_PROMPT_SECTION_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}$")
 _SYSTEM_PROMPT_SECTION_HEADING_PREFIX = "## Plugin Context: "
 PLUGIN_SECTIONS_START = "<!-- hermes-plugin-sections:start -->"
 PLUGIN_SECTIONS_END = "<!-- hermes-plugin-sections:end -->"
+
+
+def system_prompt_section_limits(context_length: Optional[int] = None) -> tuple[int, int]:
+    """``(per section, all sections)`` character limits for the model's window. An explicit
+    ``plugins.system_prompt_total_chars`` replaces the window share; one section may use half the total."""
+    total = cfg_get(load_config_readonly(), "plugins", "system_prompt_total_chars")
+    if isinstance(total, bool) or not isinstance(total, int) or total <= 0:
+        total = max(MAX_SYSTEM_PROMPT_SECTIONS_TOTAL_CHARS, (context_length or 0) // _WINDOW_TOKENS_PER_SECTION_CHAR)
+    return max(MAX_SYSTEM_PROMPT_SECTION_CHARS, total // 2), total
 
 
 def is_valid_system_prompt_section_id(value: Any) -> bool:
@@ -804,7 +816,7 @@ class PluginDispatchMixin:
         return tuple(self._hooks.get(hook_name, ()))
 
     def render_system_prompt_sections(
-        self, session_info: Mapping[str, Any]
+        self, session_info: Mapping[str, Any], context_length: Optional[int] = None,
     ) -> list[RenderedPluginSystemPromptSection]:
         """Render all registered sections deterministically and fail open."""
         from agent.safe_worker_policy import safe_worker_enabled
@@ -813,6 +825,7 @@ class PluginDispatchMixin:
             return []
         frozen_info = types.MappingProxyType(dict(session_info))
         rendered: list[RenderedPluginSystemPromptSection] = []
+        section_limit, total_limit = system_prompt_section_limits(context_length)
         total_chars = len(PLUGIN_SECTIONS_START) + len(PLUGIN_SECTIONS_END) + 2
         for _section_id, section in sorted(self._system_prompt_sections.items()):
             if len(rendered) >= MAX_SYSTEM_PROMPT_SECTIONS:
@@ -820,17 +833,16 @@ class PluginDispatchMixin:
                     "Plugin system prompt section %s exceeded the section-count "
                     "budget (%d) and was skipped", section.id, MAX_SYSTEM_PROMPT_SECTIONS)
                 continue
-            text = self._render_prompt_section_text(section, frozen_info)
+            text = self._render_prompt_section_text(section, frozen_info, section_limit)
             if text is None:
                 continue
             rendered_chars = len(format_system_prompt_section(section.id, text))
             if rendered:
                 rendered_chars += 2  # canonical ``\n\n`` separator
-            if total_chars + rendered_chars > MAX_SYSTEM_PROMPT_SECTIONS_TOTAL_CHARS:
+            if total_chars + rendered_chars > total_limit:
                 logger.warning(
                     "Plugin system prompt section %s (%s) exceeded the aggregate "
-                    "session budget (%d chars) and was skipped", section.id, section.plugin,
-                    MAX_SYSTEM_PROMPT_SECTIONS_TOTAL_CHARS)
+                    "session budget (%d chars) and was skipped", section.id, section.plugin, total_limit)
                 continue
             rendered.append(
                 RenderedPluginSystemPromptSection(
@@ -843,7 +855,7 @@ class PluginDispatchMixin:
 
     @staticmethod
     def _render_prompt_section_text(
-        section: PluginSystemPromptSection, frozen_info: Mapping[str, Any]
+        section: PluginSystemPromptSection, frozen_info: Mapping[str, Any], limit: int,
     ) -> Optional[str]:
         """Evaluate one section; return its stripped text or None (with a warning) when skipped."""
         def _skip(detail: str, *args: Any) -> None:
@@ -864,8 +876,9 @@ class PluginDispatchMixin:
         if PLUGIN_SECTIONS_START in text or PLUGIN_SECTIONS_END in text:
             _skip("contained a reserved persistence marker and was skipped")
             return None
-        if len(text) > section.max_chars:
-            _skip("exceeded max_chars (%d > %d) and was skipped", len(text), section.max_chars)
+        max_chars = min(section.max_chars, limit)
+        if len(text) > max_chars:
+            _skip("exceeded max_chars (%d > %d) and was skipped", len(text), max_chars)
             return None
         return text
 

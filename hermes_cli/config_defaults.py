@@ -1643,15 +1643,15 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # Plugin system. `enabled`/`disabled` (`hermes plugins enable|disable`) and `disabled_by_update` (pm.plugin_eviction:
     # plugins an update turned off, retried by later updates) are omitted so an empty default never clobbers a user's lists.
     "plugins": {
-        # Deadline (seconds) for one plugin Git clone, fetch or checkout (capped at 1h).
-        "clone_timeout_seconds": 300,
+        "clone_timeout_seconds": 300,  # one plugin Git clone, fetch or checkout (capped at 1h)
         # Wall-clock cap (seconds) for one in-process Python plugin hook callback; shell hooks keep
         # their own per-entry `timeout`. 0 = no cap (sync call on agent thread). Max 600.
         "hook_callback_timeout": 30,
-        # Deadline (seconds) for one plugin's import + register() at load. A plugin that overruns it is
-        # skipped with the reason "load timed out" and the rest keep loading; the stuck worker thread is
-        # abandoned. 0 = no deadline (load inline). Max 600.
+        # Deadline (seconds) for one plugin's import + register() at load. One that overruns is skipped as
+        # "load timed out", its thread abandoned; the rest keep loading. 0 = none (load inline). Max 600.
         "load_timeout_seconds": 10,
+        # Chars for all plugin system-prompt sections; one may use half. null = 1% of the window, min 8,000.
+        "system_prompt_total_chars": None,
         # Plugin update-check cadence, hours (gateway tick; 0 disables checks AND auto_apply below).
         # Updates found are applied by auto_apply; `hermes plugins update <name>` applies one now
         # (catalog and tracked git plugins, scan-gated by that same pipeline).

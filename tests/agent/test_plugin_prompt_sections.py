@@ -7,7 +7,7 @@ import subprocess
 import sys
 import textwrap
 
-from agent.system_prompt import build_system_prompt, invalidate_system_prompt
+from agent.system_prompt import _restore_plugin_prompt_sections, build_system_prompt, invalidate_system_prompt
 from hermes_cli import plugins
 from hermes_cli.plugins import PluginContext, PluginManager, PluginManifest
 from run_agent import AIAgent
@@ -85,6 +85,26 @@ def test_real_aiagent_freezes_section_within_life_and_rerenders_on_invalidate(mo
     assert "## Plugin Context: example.rules" in rebuilt
     assert rebuilt.index("## Plugin Context: example.rules") < rebuilt.index("Conversation started:")
     assert "example.rules" not in agent._cached_system_prompt_static
+
+
+def test_agent_window_sizes_sections_and_large_ones_restore(monkeypatch):
+    manager = PluginManager()
+    manager._discovered = True
+    ctx = PluginContext(PluginManifest(name="example-plugin", key="example-plugin", source="user"), manager)
+    ctx.register_system_prompt_section("example.long", "x" * 12_000, max_chars=12_000)
+    monkeypatch.setattr(plugins, "_plugin_manager", manager)
+    agent = _real_agent()
+
+    agent.context_compressor.context_length = 200_000
+    assert "example.long" not in build_system_prompt(agent)
+    invalidate_system_prompt(agent)
+    agent.context_compressor.context_length = 1_000_000
+    assert "x" * 12_000 in build_system_prompt(agent)
+
+    sections = agent._plugin_system_prompt_sections_snapshot
+    prompt = f"{plugins.format_system_prompt_sections(sections)}\n\nConversation started: now"
+    restored = _restore_plugin_prompt_sections(prompt)
+    assert [(item.id, item.content) for item in restored] == [("example.long", "x" * 12_000)]
 
 
 def test_fresh_process_resume_restores_identical_full_prompt_without_callback(tmp_path):

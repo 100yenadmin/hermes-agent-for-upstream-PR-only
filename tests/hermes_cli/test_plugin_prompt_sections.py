@@ -88,3 +88,38 @@ def test_render_fails_open_for_callback_failure_wrong_type_and_aggregate_budget(
     assert "plugin exploded" in caplog.text
     assert "returned dict, not str" in caplog.text
     assert "aggregate" in caplog.text
+
+
+def _render_ids(sizes: dict[str, int], context_length=None) -> list[str]:
+    manager = PluginManager()
+    for section_id, size in sizes.items():
+        _context(manager).register_system_prompt_section(section_id, "x" * size, max_chars=size)
+    return [item.id for item in manager.render_system_prompt_sections({}, context_length)]
+
+
+def _write_total(monkeypatch, tmp_path, value) -> None:
+    (tmp_path / "config.yaml").write_text(f"plugins:\n  system_prompt_total_chars: {value}\n")
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+
+
+def test_limits_grow_with_the_window_and_never_shrink():
+    three = {"example.a": 3_500, "example.b": 3_500, "example.c": 3_500}
+    for window in (None, 0, 32_000, 200_000):
+        assert _render_ids(three, window) == ["example.a", "example.b"]
+        assert _render_ids({"example.a": 4_000, "example.b": 4_001}, window) == ["example.a"]
+    assert _render_ids(three, 1_000_000) == list(three)
+    assert _render_ids({"example.a": 20_000, "example.b": 20_001}, 1_000_000) == ["example.a"]
+
+
+def test_explicit_total_wins_over_the_window(monkeypatch, tmp_path):
+    _write_total(monkeypatch, tmp_path, 100_000)
+    assert _render_ids({"example.a": 43_000, "example.b": 43_000}, 200_000) == ["example.a", "example.b"]
+    _write_total(monkeypatch, tmp_path, 5_000)
+    assert _render_ids({"example.a": 3_000, "example.b": 3_000}, 1_000_000) == ["example.a"]
+
+
+@pytest.mark.parametrize("value", ["null", "lots", "-5", "0", "true"])
+def test_unusable_total_keeps_the_window_limit(monkeypatch, tmp_path, value):
+    _write_total(monkeypatch, tmp_path, value)
+    assert _render_ids({"example.a": 7_000}, 1_000_000) == ["example.a"]
+    assert _render_ids({"example.a": 7_000}) == []

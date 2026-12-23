@@ -205,6 +205,10 @@ plugins:
   # stuck thread is abandoned. Default 10; set 0 to disable; values above 600
   # are clamped.
   load_timeout_seconds: 10
+  # Optional: limit (characters) for the text all plugins together may add to
+  # the system prompt. One section may use half of it. Default null: 1% of the
+  # model's context window, never below 8000.
+  system_prompt_total_chars: null
 ```
 
 Three ways to flip state:

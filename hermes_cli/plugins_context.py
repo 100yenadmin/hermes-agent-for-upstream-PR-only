@@ -1235,7 +1235,8 @@ class PluginContext(PluginCapabilityCtxMixin, PluginIdleTaskCtxMixin):
         position: str = "after_memory", max_chars: int = DEFAULT_SYSTEM_PROMPT_SECTION_MAX_CHARS,
     ) -> PluginRegistration:
         """Register bounded context frozen into each new session prompt. Callables receive a
-        read-only session-info mapping; the rendered prompt is persisted by core verbatim."""
+        read-only session-info mapping; the rendered prompt is persisted by core verbatim. The model
+        is not known yet, so its limits (``system_prompt_section_limits``) apply at render time."""
         if not _facade().is_valid_system_prompt_section_id(id):
             raise ValueError("system prompt section id must be 1-128 lowercase characters "
                              "using letters, numbers, '.', '_', or '-'")
@@ -1244,9 +1245,8 @@ class PluginContext(PluginCapabilityCtxMixin, PluginIdleTaskCtxMixin):
         if position not in _facade().SYSTEM_PROMPT_SECTION_POSITIONS:
             raise ValueError("system prompt section position must be one of: "
                              + ", ".join(sorted(_facade().SYSTEM_PROMPT_SECTION_POSITIONS)))
-        if (isinstance(max_chars, bool) or not isinstance(max_chars, int)
-                or not 0 < max_chars <= _facade().MAX_SYSTEM_PROMPT_SECTION_CHARS):
-            raise ValueError(f"system prompt section max_chars must be between 1 and {_facade().MAX_SYSTEM_PROMPT_SECTION_CHARS}")
+        if isinstance(max_chars, bool) or not isinstance(max_chars, int) or max_chars <= 0:
+            raise ValueError("system prompt section max_chars must be a positive integer")
         existing = self._manager._system_prompt_sections.get(id)
         if existing is not None:
             raise ValueError(f"system prompt section {id!r} is already registered by plugin {existing.plugin!r}")
