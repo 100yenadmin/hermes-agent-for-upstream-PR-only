@@ -127,12 +127,12 @@ class _GzipRequestSend:
     def send(self, request: httpx.Request, **kwargs) -> httpx.Response:
         # Use the client's actual route, including system proxies and NO_PROXY
         # mount semantics, rather than guessing from environment variables.
-        if not _eligible(request) or self._transport_for_url(request.url) is not self._transport:
-            return super().send(request, **kwargs)
+        if not _eligible(request) or self._transport_for_url(request.url) is not self._transport:  # ty: ignore[missing-attribute]  # httpx.Client mixin
+            return super().send(request, **kwargs)  # ty: ignore[missing-attribute]  # httpx.Client mixin
         raw = request.read()
         if len(raw) < MIN_BODY_BYTES:
-            return super().send(request, **kwargs)
-        response = super().send(_compressed(request, raw), **kwargs)
+            return super().send(request, **kwargs)  # ty: ignore[missing-attribute]  # httpx.Client mixin
+        response = super().send(_compressed(request, raw), **kwargs)  # ty: ignore[missing-attribute]  # httpx.Client mixin
         if response.status_code not in _REJECTION_STATUSES:
             return response
         try:
@@ -145,7 +145,7 @@ class _GzipRequestSend:
             return response
         _latch(kind, response.status_code)
         response.close()
-        return super().send(request, **kwargs)
+        return super().send(request, **kwargs)  # ty: ignore[missing-attribute]  # httpx.Client mixin
 
 
 @cache
