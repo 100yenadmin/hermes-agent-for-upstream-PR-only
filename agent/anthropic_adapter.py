@@ -638,7 +638,9 @@ def build_anthropic_client(
         # get these from profile.default_headers, but this route never sees the profile.
         for k, v in _attribution_headers().items():
             headers.setdefault(k, v)
-    return _new_sdk_client(sdk, kwargs, headers, route=base_url, identity=(provider, requested_provider))
+    client = _new_sdk_client(sdk, kwargs, headers, route=base_url, identity=(provider, requested_provider))
+    # The gzip transport is ours, not a caller's, so it takes the redirect rule every other route gets.
+    return _refuse_cross_origin_redirects(client) if "http_client" in kwargs else client
 
 
 def build_anthropic_bedrock_client(region: str, timeout: float | None = None):

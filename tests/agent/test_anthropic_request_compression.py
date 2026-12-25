@@ -510,3 +510,19 @@ def test_network_errors_propagate_without_resend():
 
 def test_mock_sdk_is_not_subclassed():
     assert compression.anthropic_gzip_client_cls(MagicMock()) is None
+
+
+def test_native_gzip_client_refuses_cross_origin_redirects(monkeypatch):
+    from agent.errors import RedirectRefusedError
+
+    hosts = []
+
+    def handle_request(_transport, request):
+        hosts.append(request.url.host)
+        assert request.headers["content-encoding"] == "gzip"
+        return httpx.Response(307, headers={"Location": "https://elsewhere.example/v1/messages"})
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle_request)
+    with adapter.build_anthropic_client("sk-ant-api03-x") as client, pytest.raises(RedirectRefusedError):
+        client.messages.create(model="m", max_tokens=8, messages=[{"role": "user", "content": "x" * 5000}])
+    assert hosts == ["api.anthropic.com"]  # the key and the conversation never reach the other host
